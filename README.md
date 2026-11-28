@@ -1,20 +1,18 @@
 # Linux kernel driver that aims to add support for FANATEC devices
 
-## Table of Contents
 - [Quick Start](#quick-start)
 - [Known devices](#known-devices)
 - [Installation](#installation)
-- [Implementation](#implementation)
 - [List of compatible games](#list-of-compatible-games)
+- [Implementation](#implementation)
 - [Device specific](#device-specific)
-- [Planned](#planned)
 - [Troubleshooting](#troubleshooting)
 - [Contact](#contact)
 - [Disclaimer](#disclaimer)
 
 ## Quick Start
 
-For full features - FFB, Fanatec SDK, FullForce, LEDs/display:
+For full features - FFB, Fanatec SDK (optional with FullForce and improved LEDs support):
 
 1. Set base to PC mode (red LED) and install driver:
    `sudo ./install.sh`, or `make && sudo make install`; then
@@ -22,7 +20,7 @@ For full features - FFB, Fanatec SDK, FullForce, LEDs/display:
    See [Installation](#installation).
 2. Use Proton >= 10.0-2 so HIDRAW is enabled for Fanatec wheel bases by default.   
    See [Implementation](#implementation).
-3. (Optional) Per game prefix, install FullForce / SDK-LED shim:
+3. Optional: Per game prefix, install FullForce / SDK-LED shim:
    `./setup_ftec_fwfilter.sh --proton <APPID>`   
    See [Implementation](#implementation) and [fwfilterusb-wine](https://github.com/gotzl/fwfilterusb-wine).
 
@@ -93,6 +91,39 @@ If you don't want to compile and install manually, following is a list of known 
 | ------ | ------- |
 | AUR | [`hid-fanatecff-dkms`](https://aur.archlinux.org/packages/hid-fanatecff-dkms) |
 
+## List of compatible games
+
+Games that are expected to work (tested by me and others more or less regularly):
+
+| Game | compat-layer | libinput-FFB | hidraw-FFB | hidraw-FanatecSDK | Notes |
+| ---- | ------------ | ----------   | ---------- | ----------------- | ----- |
+| AC   | proton       |  yes         |  yes       |     no            |       |
+| ACC  | proton       |  yes(*)      |  yes       |     yes           |       |
+| ACE  | proton       |  no, crash on startup | yes | yes | |
+| AC Rally  | proton       |  no, crash on startup | yes | yes | |
+| Automobilista 2 | proton | no, crash on startup | yes | yes | |
+| BeamNG.drive    | native | yes | - | - | |
+| BeamNG.drive    | proton | yes | yes | no |  |
+| DiRT 4          | proton | yes | ? | ? | |
+| DiRT Rally 2(**)| proton | no, crash on stage-load | yes | no | |
+| WRC(**)         | proton | no, crash on startup | yes | yes | can't be played anymore due to anti-cheat |
+| F1 2020/2021    | proton | no, weak/wrong FFB | yes | yes | |
+| F1 2X           | proton | no, crash on startup | yes | yes |  |
+| Forza Horizon 5 | proton | yes | yes | no | restart required after input remapping |
+| JDM             | proton | no (***) | yes | no | |
+| Le Mans Ultimate| proton | no, crash on startup | yes | yes | needs custom proton (GE-Proton10-34-LMU-hid_fixes), needs FFB set to `inverted` |
+| rFactor2        | proton | yes | yes | yes | need to set negative FFB strength |
+| Rennsport       | wine/proton | no, crash on startup | yes | yes | |
+| RRRE            | proton | yes | yes | yes | |
+| Wreckfest       | proton | yes | ? | ? | |
+
+The `libinput-FFB` denotes if the game/FFB works when using Windows input device derived from libinput/SDL.   
+The `hidraw-FFB` column denotes if the game/FFB works when using Windows input device derived from hidraw device.
+In case of the latter, the `hidraw-FanatecSDK` column denotes if the FanatecSDK is able to drive LEDs/display.
+
+(* input devices can get mixed-up; best have only the wheel-base connected and always use the same USB-slot)   
+(** uses experimental FF_FRICTION effect)   
+(*** axes input behave like buttons with libinput/SDL)    
 
 ## Implementation  
 
@@ -130,40 +161,6 @@ To force using libinput/SDL set `PROTON_DISABLE_HIDRAW=1 %command%` as launch-op
 The Fanatec SDK needs to access the `fwfilterusb.sys` driver for some functionallity like `FullForce` and correct RGB LED behavior.   
 For wine, the [fwfilterusb-wine](https://github.com/gotzl/fwfilterusb-wine) project was created, which emulates `fwfilterusb.sys` as a Wine driver.
 It can be installed in a games `WINEPREFIX` with the installer script povided by the project. See the README of the project for further details.
-
-## List of compatible games
-
-Games that are expected to work (tested by me and others more or less regularly):
-
-| Game | compat-layer | libinput-FFB | hidraw-FFB | hidraw-FanatecSDK | Notes |
-| ---- | ------------ | ----------   | ---------- | ----------------- | ----- |
-| AC   | proton       |  yes         |  yes       |     no            |       |
-| ACC  | proton       |  yes(*)      |  yes       |     yes           |       |
-| ACE  | proton       |  no, crash on startup | yes | yes | |
-| AC Rally  | proton       |  no, crash on startup | yes | yes | |
-| Automobilista 2 | proton | no, crash on startup | yes | yes | |
-| BeamNG.drive    | native | yes | - | - | |
-| BeamNG.drive    | proton | yes | yes | no |  |
-| DiRT 4          | proton | yes | ? | ? | |
-| DiRT Rally 2(**)| proton | no, crash on stage-load | yes | no | |
-| WRC(**)         | proton | no, crash on startup | yes | yes | can't be played anymore due to anti-cheat |
-| F1 2020/2021    | proton | no, weak/wrong FFB | yes | yes | |
-| F1 2X           | proton | no, crash on startup | yes | yes |  |
-| Forza Horizon 5 | proton | yes | yes | no | restart required after input remapping |
-| JDM             | proton | no (***) | yes | no | |
-| Le Mans Ultimate| proton | no, crash on startup | yes | yes | needs custom proton (GE-Proton10-34-LMU-hid_fixes), needs FFB set to `inverted` |
-| rFactor2        | proton | yes | yes | yes | need to set negative FFB strength |
-| Rennsport       | wine/proton | no, crash on startup | yes | yes | |
-| RRRE            | proton | yes | yes | yes | |
-| Wreckfest       | proton | yes | ? | ? | |
-
-The `libinput-FFB` denotes if the game/FFB works when using Windows input device derived from libinput/SDL.   
-The `hidraw-FFB` column denotes if the game/FFB works when using Windows input device derived from hidraw device.
-In case of the latter, the `hidraw-FanatecSDK` column denotes if the FanatecSDK is able to drive LEDs/display.
-
-(* input devices can get mixed-up; best have only the wheel-base connected and always use the same USB-slot)   
-(** uses experimental FF_FRICTION effect)   
-(*** axes input behave like buttons with libinput/SDL)    
 
 ## Device specific
 
@@ -230,13 +227,6 @@ may be required to create the directory:
 
 To access advanced functions from user space please see the [hid-fanatecff-tools](https://github.com/gotzl/hid-fanatecff-tools) project which also aims to support LED/Display access from games.
 Note that some games natively support LEDs/display by using the FanatecSDK and HIDRAW, see the [compatible games list](#list-of-compatible-games).
-
-## Planned
-
-* Support more effects
-* Support more devices / advances functions of devices
-* Support different wheels-rims and their quirks
-* Packaging for more distros
 
 ## Troubleshooting
 ### After plugging-in/powering-on the device, `lsmod | grep hid_fanatec` returns nothing
