@@ -666,6 +666,15 @@ ftecff_update_state(struct ftecff_effect_state *state, const unsigned long now)
 	}
 }
 
+static u8 ftecff_scale_resistance_coeff(int coefficient)
+{
+	unsigned int magnitude = min(abs(coefficient), 0x7fff);
+	unsigned int maximum = enable_highres_dynamic_effects ? 0xff : 0x0f;
+
+	/* Round across the full coefficient range, as the Windows driver does. */
+	return DIV_ROUND_CLOSEST(magnitude * maximum, 0x7fff);
+}
+
 static void ftecff_update_slot(struct ftecff_slot *slot,
 			       struct ftecff_effect_parameters *parameters,
 			       const bool highres)
@@ -740,17 +749,9 @@ static void ftecff_update_slot(struct ftecff_slot *slot,
 		// 8-bit coeff in byte 2/4 produces clear resistance. Non-zero byte 3/5
 		// caused oscillation instead of damping, so keep them zero. Applied to
 		// highres bases; other models untested.
-		if (enable_highres_dynamic_effects) {
-			slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 8);
-			slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 8);
-			slot->current_cmd[6] =
-				SCALE_VALUE_U16(parameters->clip, 8);
-		} else {
-			slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 4);
-			slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 4);
-			slot->current_cmd[6] =
-				SCALE_VALUE_U16(parameters->clip, 8);
-		}
+		slot->current_cmd[2] = ftecff_scale_resistance_coeff(parameters->k1);
+		slot->current_cmd[4] = ftecff_scale_resistance_coeff(parameters->k2);
+		slot->current_cmd[6] = SCALE_VALUE_U16(parameters->clip, 8);
 		break;
 	}
 
