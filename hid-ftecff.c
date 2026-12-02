@@ -671,7 +671,7 @@ static u8 ftecff_scale_resistance_coeff(int coefficient)
 	unsigned int magnitude = min(abs(coefficient), 0x7fff);
 	unsigned int maximum = enable_highres_dynamic_effects ? 0xff : 0x0f;
 
-	/* Round across the full coefficient range, as the Windows driver does. */
+	/* Round to the nearest representable 4-bit or 8-bit magnitude. */
 	return DIV_ROUND_CLOSEST(magnitude * maximum, 0x7fff);
 }
 
