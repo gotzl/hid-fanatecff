@@ -492,13 +492,41 @@ static struct ff_effect *get_effect(struct ftec_drv_data *drv_data, size_t id,
 	return &drv_data->client.effects[id - 1];
 }
 
+static int ftec_client_upload_effect(struct hid_device *hdev,
+				    struct input_dev *inputdev,
+				    struct ff_device *ff,
+				    struct ff_effect *effect)
+{
+	struct ftec_drv_data *drv_data = hdev->driver_data;
+	struct ff_effect scaled = *effect;
+	size_t index = effect - drv_data->client.effects;
+	u8 gain = drv_data->client.condition_gain[index];
+	int i;
+
+	switch (effect->type) {
+	case FF_SPRING:
+	case FF_DAMPER:
+	case FF_INERTIA:
+	case FF_FRICTION:
+		for (i = 0; i < ARRAY_SIZE(scaled.u.condition); i++) {
+			scaled.u.condition[i].left_coeff =
+				(int)effect->u.condition[i].left_coeff * gain / 100;
+			scaled.u.condition[i].right_coeff =
+				(int)effect->u.condition[i].right_coeff * gain / 100;
+		}
+		break;
+	}
+
+	return ff->upload(inputdev, &scaled, NULL);
+}
+
 static void upload_effect_if_valid(struct hid_device *hdev,
 				   struct input_dev *inputdev,
 				   struct ff_device *ff,
 				   struct ff_effect *effect)
 {
 	if (effect->id) {
-		if (ff->upload(inputdev, effect, NULL) != 0) {
+		if (ftec_client_upload_effect(hdev, inputdev, ff, effect) != 0) {
 			hid_err(hdev, "Uploading effect failed: %u",
 				effect->id);
 		}
@@ -675,6 +703,11 @@ static int handle_pid_set_effect(struct ftec_drv_data *drv_data,
 	      params->direction_enable, params->direction[0],
 	      params->direction[1]);
 
+	/* Keep raw condition coefficients so gain changes and later condition
+	 * reports are scaled once, regardless of report order. */
+	drv_data->client.condition_gain[params->id - 1] =
+		min_t(u8, params->gain_percent, 100);
+
 	// NOTE: ignore type provided by set-effect if effect type
 	//  already set by set_constant or set_periodic
 	if (effect->type == 0) {
@@ -751,7 +784,7 @@ static int handle_pid_effect_operation(struct ftec_drv_data *drv_data,
 	    params->op == PID_EFFECT_OP_START_SOLO) {
 		if (!effect->id) {
 			effect->id = params->id;
-			(void)ff->upload(inputdev, effect, NULL);
+			(void)ftec_client_upload_effect(hdev, inputdev, ff, effect);
 		}
 		ftec_client_report_state(drv_data->client.hdev,
 					 PID_EFFECT_STATE_STARTED, effect->id);
@@ -786,9 +819,11 @@ static int handle_pid_device_control(struct ftec_drv_data *drv_data,
 					drv_data->client.effects[i].id);
 				drv_data->client.effects[i].id = 0;
 			}
-			if (params->reset)
+			if (params->reset) {
 				memset(&drv_data->client.effects[i], 0,
 				       sizeof(struct ff_effect));
+				drv_data->client.condition_gain[i] = 100;
+			}
 		}
 	} else if (params->enable_actuators || params->disable_actuators) {
 		// nothing to do here
@@ -1029,6 +1064,8 @@ static int ftec_probe(struct hid_device *hdev, const struct hid_device_id *id)
 		return -ENOMEM;
 	}
 	memset(&drv_data->client, 0, sizeof(drv_data->client));
+	memset(drv_data->client.condition_gain, 100,
+	       sizeof(drv_data->client.condition_gain));
 	spin_lock_init(&drv_data->ff_lock);
 	INIT_WORK(&drv_data->ff_work, ftec_ff_work);
 	drv_data->ff_wq = alloc_ordered_workqueue("ftec_ff", 0);

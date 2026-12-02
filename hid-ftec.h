@@ -93,6 +93,7 @@ enum ftec_wheel_type {
 #define LEDS_WHEELBASE 9
 #define MAX_LEDS 15 // 9 LEDS + 6 FLAGS
 #define FTECFF_MAX_EFFECTS 16
+#define FTEC_PID_MAX_EFFECTS 40
 
 struct ftecff_effect_state {
 	struct ff_effect effect;
@@ -163,7 +164,8 @@ struct ftec_drv_data_client {
 	u8 rdesc[4096];
 	size_t rsize;
 	int opened;
-	struct ff_effect effects[40];
+	struct ff_effect effects[FTEC_PID_MAX_EFFECTS];
+	u8 condition_gain[FTEC_PID_MAX_EFFECTS];
 };
 
 struct ftec_drv_data {
