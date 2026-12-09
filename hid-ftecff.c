@@ -704,7 +704,8 @@ static void ftecff_update_slot(struct ftecff_slot *slot,
 					   ((x) > 0x7fff ? 0x7fff : (x))))
 #define TRANSLATE_FORCE(x, bits) ((CLAMP_VALUE_S16(x) + 0x8000) >> (16 - bits))
 #define SCALE_VALUE_U16(x, bits) (CLAMP_VALUE_U16(x) >> (16 - bits))
-#define SCALE_COEFF(x, bits) SCALE_VALUE_U16(abs(x) * 2, bits)
+#define SCALE_COEFF(x, bits) \
+	DIV_ROUND_CLOSEST(min(abs(x), 0x7fff) * ((1 << (bits)) - 1), 0x7fff)
 
 	switch (slot->effect_type) {
 	case FF_CONSTANT:
