@@ -29,7 +29,8 @@ log="/var/lib/dkms/hid-fanatec/$version/build/make.log"
 
 echo "Installing hid-fanatec $version..."
 cp -r . "$source"
-cp -v fanatec.rules /etc/udev/rules.d/99-fanatec.rules
+rm -fv /etc/udev/rules.d/99-fanatec.rules
+cp -v 71-fanatec.rules /etc/udev/rules.d/71-fanatec.rules
 find "$source" -type f \( -name dkms.conf -o -name '*.c' \) -exec sed -i "s/#VERSION#/$version/" {} +
 
 if [ "${1:-}" != --release ]; then

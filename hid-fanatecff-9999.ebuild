@@ -23,7 +23,7 @@ src_compile() {
 src_install() {
 	linux-mod-r1_src_install
 
-	udev_dorules fanatec.rules
+	udev_dorules 71-fanatec.rules
 }
 
 pkg_postinst() {

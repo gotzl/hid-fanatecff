@@ -23,3 +23,7 @@ if [ -n "$version" ]; then
 else
     echo 'Driver is not installed!' >&2
 fi
+
+echo "Removing udev rules..."
+rm -fv /etc/udev/rules.d/71-fanatec.rules
+rm -fv /etc/udev/rules.d/99-fanatec.rules

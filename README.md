@@ -76,7 +76,9 @@ Reload the new udev rules, depending on the Linux distribution, without rebootin
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-This installs the kernel module `hid-fanatec.ko` in the `hid` dir of the running kernel and puts `fanatec.rules` into `/etc/udev/rules.d`. These rules allows access to the device for `games` group and sets deadzone/fuzz to 0 so that any wheel input is detected immediately.
+This installs the kernel module `hid-fanatec.ko` in the `hid` dir of the running kernel and puts `71-fanatec.rules` into `/etc/udev/rules.d`.
+The rule grants hidraw access to the active user via `uaccess`/systemd-logind, keeps the `games` group as a fallback for systems without systemd-logind, and uses the `games` group for write access to the sysfs attributes.
+It also sets deadzone/fuzz to 0 so that any wheel input is detected immediately.
 The driver should get loaded automatically when the wheel is plugged.
 
 ### Secure Boot
@@ -239,7 +241,7 @@ Make sure the kernel headers that match your kernel version are installed.
 E.g., for SteamOS, `sudo pacman -S linux-neptune-611-headers`.
 
 ### No FFB, nothing on LEDs/display
-Check permissions `ls -l /dev/hidrawXX`, if it is not `0666`, then check with `udevadm test /dev/hidrawXX` if there are any additional rules overwriting the mode set by the `fanatec.rules` file.
+Check permissions `ls -l /dev/hidrawXX` (it will show `0660 root:games` plus an ACL, indicated by a trailing `+`). Check the ACL with `getfacl /dev/hidrawXX`; the active user should be listed. If it is not, then check with `udevadm test /dev/hidrawXX` if there are any additional rules overwriting the mode set by the `71-fanatec.rules` file.
 Check correct driver module version is loaded: `modinfo hid-fanatec | grep hidraw`.
 Check game log `PROTON_LOG=1 WINEDEBUG=+hid,+input,+dinput %command%`, ensure that there is a line called `found 3 TLCs`. If it is not there, then a proton/wine version is used that doesn't support multi TLCs (yet).
 
@@ -257,7 +259,7 @@ If this is not the case then check that the udev rule works. Execute
 ```
 udevadm test /dev/input/by-id/usb-Fanatec*-event-joystick
 ```
-and see if `/etc/udev/rules.d/99-fanatec.rules` gets called.
+and see if `/etc/udev/rules.d/71-fanatec.rules` gets called.
 
 ### Dirt Rally 2: no FFB with CSL DD / ClubSport DD
 Edit `input/devices/device_defines.xml` and add a line like this
