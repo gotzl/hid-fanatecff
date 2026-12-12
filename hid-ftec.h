@@ -83,6 +83,7 @@ enum ftec_wheel_type {
 #define FTEC_WHEELBASE_LEDS 0x004
 #define FTEC_HIGHRES 0x008
 #define FTEC_TUNING_MENU 0x010
+#define FTEC_8BIT_COEFF 0x020
 #define FTEC_EVENT_DRIVEN 0x080
 
 // report sizes

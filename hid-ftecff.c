@@ -664,7 +664,7 @@ ftecff_update_state(struct ftecff_effect_state *state, const unsigned long now)
 
 static void ftecff_update_slot(struct ftecff_slot *slot,
 			       struct ftecff_effect_parameters *parameters,
-			       const bool highres)
+			       const bool highres, const bool coeff8bit)
 {
 	u8 original_cmd[7];
 	unsigned short i;
@@ -734,9 +734,14 @@ static void ftecff_update_slot(struct ftecff_slot *slot,
 	case FF_DAMPER:
 	case FF_INERTIA:
 	case FF_FRICTION:
-		slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 8);
+		if (coeff8bit) {
+			slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 8);
+			slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 8);
+		} else {
+			slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 4);
+			slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 4);
+		}
 		slot->current_cmd[3] = parameters->k1 < 0;
-		slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 8);
 		slot->current_cmd[5] = parameters->k2 < 0;
 		slot->current_cmd[6] = SCALE_VALUE_U16(parameters->clip, 8);
 		break;
@@ -964,7 +969,8 @@ static __always_inline int ftecff_timer(struct ftec_drv_data *drv_data)
 	for (i = 0; i < 5; i++) {
 		slot = &drv_data->slots[i];
 		ftecff_update_slot(slot, &parameters[i],
-				   drv_data->quirks & FTEC_HIGHRES);
+				   drv_data->quirks & FTEC_HIGHRES,
+				   drv_data->quirks & FTEC_8BIT_COEFF);
 		if (slot->is_updated) {
 			ftecff_send_cmd(drv_data, slot->current_cmd);
 			slot->is_updated = 0;
@@ -1027,7 +1033,8 @@ static void ftecff_init_slots(struct ftec_drv_data *drv_data)
 	for (i = 0; i < 5; i++) {
 		drv_data->slots[i].id = i;
 		ftecff_update_slot(&drv_data->slots[i], &parameters,
-				   drv_data->quirks & FTEC_HIGHRES);
+				   drv_data->quirks & FTEC_HIGHRES,
+				   drv_data->quirks & FTEC_8BIT_COEFF);
 		ftecff_send_cmd(drv_data, drv_data->slots[i].current_cmd);
 		drv_data->slots[i].is_updated = 0;
 	}
