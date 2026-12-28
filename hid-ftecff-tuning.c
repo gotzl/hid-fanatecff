@@ -39,12 +39,22 @@ static u8 ftec_conv_sens_from(struct ftec_drv_data *drv_data, int val)
 	return 0x8a + (val - 90) / 10;
 };
 
-static int ftec_conv_times_ten(struct ftec_drv_data *drv_data, u8 val)
+static int ftec_conv_times_ten_to(struct ftec_drv_data *drv_data, u8 val)
 {
 	return val * 10;
 };
 
-static u8 ftec_conv_div_ten(struct ftec_drv_data *drv_data, int val)
+static u8 ftec_conv_times_ten_from(struct ftec_drv_data *drv_data, int val)
+{
+	return val * 10;
+};
+
+static int ftec_conv_div_ten_to(struct ftec_drv_data *drv_data, u8 val)
+{
+	return val / 10;
+};
+
+static u8 ftec_conv_div_ten_from(struct ftec_drv_data *drv_data, int val)
 {
 	return val / 10;
 };
