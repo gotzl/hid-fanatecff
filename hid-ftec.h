@@ -217,7 +217,7 @@ struct ftec_drv_data {
 	FTEC_TUNING_ATTR(FF, 0x04, "Force Feedback Strength",              \
 			 ftec_conv_noop_to, ftec_conv_noop_from, 0, 100)   \
 	FTEC_TUNING_ATTR(SHO, 0x05, "Wheel Vibration Motor",               \
-			 ftec_conv_times_ten, ftec_conv_div_ten, 0, 100)   \
+			 ftec_conv_noop_to, ftec_conv_noop_from, 0, 1)     \
 	FTEC_TUNING_ATTR(BLI, 0x06, "Brake Level Indicator",               \
 			 ftec_conv_noop_to, ftec_conv_noop_from, 0, 101)   \
 	FTEC_TUNING_ATTR(FFS, 0x07, "Force Feedback Scaling",              \
