@@ -343,26 +343,49 @@ static ssize_t ftec_wheel_type_show(struct device *dev,
 static DEVICE_ATTR(wheel_type, S_IRUSR | S_IRGRP | S_IROTH,
 		   ftec_wheel_type_show, NULL);
 
-/* Export the rim firmware version */
-static ssize_t ftec_fw_version_rim_show(struct device *dev,
-					struct device_attribute *attr,
-					char *buf)
+static ssize_t ftec_fw_version_format(char *buf,
+				      const struct ftec_fw_version *fw)
 {
-	struct ftec_drv_data *drv_data = hid_get_drvdata(to_hid_device(dev));
-	return scnprintf(buf, PAGE_SIZE, "%u\n", drv_data->fw_version_rim);
+	if (fw->minor == 0 && fw->patch == 0 && fw->build == 0)
+		return scnprintf(buf, PAGE_SIZE, "%u\n", fw->major);
+
+	return scnprintf(buf, PAGE_SIZE, "%u.%u.%u.%u\n", fw->major, fw->minor,
+			 fw->patch, fw->build);
 }
-static DEVICE_ATTR(fw_version_rim, S_IRUSR | S_IRGRP | S_IROTH,
-		   ftec_fw_version_rim_show, NULL);
+
+#define FTEC_FW_VERSION_SHOW(name)                                             \
+	static ssize_t ftec_fw_version_##name##_show(                           \
+		struct device *dev, struct device_attribute *attr, char *buf)   \
+	{                                                                       \
+		struct ftec_drv_data *drv_data =                                \
+			hid_get_drvdata(to_hid_device(dev));                    \
+		return ftec_fw_version_format(buf, &drv_data->fw_version_##name); \
+	}
+
+FTEC_FW_VERSION_SHOW(rim)
+#undef FTEC_FW_VERSION_SHOW
 
 /* Export the wheel-base firmware version */
 static ssize_t ftec_fw_version_show(struct device *dev,
 				    struct device_attribute *attr, char *buf)
 {
 	struct ftec_drv_data *drv_data = hid_get_drvdata(to_hid_device(dev));
-	return scnprintf(buf, PAGE_SIZE, "%d\n", drv_data->fw_version);
+	u16 version;
+
+	/* CSL Elite reports the base version as a packed 16-bit value. */
+	if (drv_data->wheel_type == FTEC_WHEELTYPE_CSL_ELITE ||
+	    drv_data->wheel_type == FTEC_WHEELTYPE_CSL_ELITE_PS4) {
+		version = (u16)drv_data->fw_version.major << 8;
+		version |= drv_data->fw_version.minor;
+		return scnprintf(buf, PAGE_SIZE, "%u\n", version);
+	}
+
+	return ftec_fw_version_format(buf, &drv_data->fw_version);
 }
 static DEVICE_ATTR(fw_version, S_IRUSR | S_IRGRP | S_IROTH,
 		   ftec_fw_version_show, NULL);
+static DEVICE_ATTR(fw_version_rim, S_IRUSR | S_IRGRP | S_IROTH,
+		   ftec_fw_version_rim_show, NULL);
 
 static ssize_t ftec_set_display(struct device *dev,
 				struct device_attribute *attr, const char *buf,
@@ -1510,21 +1533,73 @@ static void ftecff_log_raw_event(struct hid_device *hdev,
 	memcpy(last, data, size);
 }
 
+static bool ftec_fw_version_eq(const struct ftec_fw_version *a,
+			       const struct ftec_fw_version *b)
+{
+	return a->major == b->major && a->minor == b->minor &&
+	       a->patch == b->patch && a->build == b->build;
+}
+
+static struct ftec_fw_version ftec_fw_version_parse(const u8 *data)
+{
+	return (struct ftec_fw_version){
+		.major = data[0] & 0x3f,
+		.minor = data[1],
+		.patch = data[2],
+		.build = data[3],
+	};
+}
+
 static void ftec_update_rim(struct ftec_drv_data *drv_data, u8 rim_id,
-			    u8 fw_version_rim)
+			    const struct ftec_fw_version *fw_version_rim)
 {
 	struct hid_device *hdev = drv_data->hid;
 
 	if (drv_data->rim_id != rim_id) {
-		hid_dbg(hdev, "Rim changed to rim_id %u (rim fw %u)\n", rim_id,
-			fw_version_rim);
+		if (fw_version_rim)
+			hid_dbg(hdev,
+				"Rim changed to rim_id %u (rim fw %u.%u.%u.%u)\n",
+				rim_id, fw_version_rim->major,
+				fw_version_rim->minor, fw_version_rim->patch,
+				fw_version_rim->build);
+		else
+			hid_dbg(hdev, "Rim changed to rim_id %u\n", rim_id);
 		drv_data->rim_id = rim_id;
-		drv_data->fw_version_rim = fw_version_rim;
+		if (fw_version_rim)
+			drv_data->fw_version_rim = *fw_version_rim;
 		schedule_work(&drv_data->wheel_work);
-	} else if (drv_data->fw_version_rim != fw_version_rim) {
-		hid_dbg(hdev, "Rim fw changed to %u\n", fw_version_rim);
-		drv_data->fw_version_rim = fw_version_rim;
+	} else if (fw_version_rim &&
+		   !ftec_fw_version_eq(&drv_data->fw_version_rim,
+				       fw_version_rim)) {
+		hid_dbg(hdev, "Rim fw changed to %u.%u.%u.%u\n",
+			fw_version_rim->major, fw_version_rim->minor,
+			fw_version_rim->patch, fw_version_rim->build);
+		drv_data->fw_version_rim = *fw_version_rim;
 	}
+}
+
+static void ftec_parse_system_report(struct ftec_drv_data *drv_data,
+				     const u8 *data)
+{
+	struct ftec_fw_version base, rim;
+	u16 base_type = get_unaligned_le16(&data[2]);
+	u8 rim_id = data[24];
+
+	if (base_type < 6) {
+		base = (struct ftec_fw_version){
+			.major = data[6],
+			.minor = data[5],
+		};
+		rim = (struct ftec_fw_version){ .major = data[26] };
+	} else {
+		base = ftec_fw_version_parse(&data[5]);
+		rim = ftec_fw_version_parse(&data[26]);
+	}
+
+	drv_data->fw_version = base;
+
+	if (rim_id != 0 && rim_id != 0xff)
+		ftec_update_rim(drv_data, rim_id, &rim);
 }
 
 int ftecff_raw_event(struct hid_device *hdev, struct hid_report *report,
@@ -1547,12 +1622,8 @@ int ftecff_raw_event(struct hid_device *hdev, struct hid_report *report,
 			kobject_uevent(&drv_data->tuning.dev->kobj,
 				       KOBJ_CHANGE);
 	} else if (data[0] == 0xff && size == FTEC_TUNING_REPORT_SIZE &&
-		   data[1] == 0x08 && (data[2] == 0x0a || data[2] == 0x0b)) {
-		u8 rim_id = data[24];
-		u8 fw_version_rim = data[data[2] == 0x0b ? 26 : 25];
-
-		if (rim_id != 0 && rim_id != 0xff)
-			ftec_update_rim(drv_data, rim_id, fw_version_rim);
+		   data[1] == 0x08) {
+		ftec_parse_system_report(drv_data, data);
 	} else if (data[0] == 0x01 && size == FTEC_WHEEL_REPORT_SIZE) {
 		if (hdev->product == CSR_ELITE_WHEELBASE_DEVICE_ID ||
 		    hdev->product == PORSCHE_911_WHEELBASE_DEVICE_ID) {
@@ -1576,13 +1647,8 @@ int ftecff_raw_event(struct hid_device *hdev, struct hid_report *report,
 				}
 			}
 		} else {
-			u8 rim_id, fw_version_rim;
-
-			drv_data->fw_version = get_unaligned_le16(
-				&data[FTEC_WHEEL_REPORT_SIZE - 2]);
-			rim_id = data[FTEC_WHEEL_REPORT_SIZE - 4];
-			fw_version_rim = data[FTEC_WHEEL_REPORT_SIZE - 3];
-			ftec_update_rim(drv_data, rim_id, fw_version_rim);
+			u8 rim_id = data[FTEC_WHEEL_REPORT_SIZE - 4];
+			ftec_update_rim(drv_data, rim_id, NULL);
 		}
 	}
 	return 0;
