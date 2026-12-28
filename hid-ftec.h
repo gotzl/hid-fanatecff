@@ -2,7 +2,9 @@
 #define __HID_FTEC_H
 
 #include <linux/module.h>
+#include <linux/bitmap.h>
 #include <linux/input.h>
+#include <linux/mutex.h>
 #include <linux/workqueue.h>
 #if IS_REACHABLE(CONFIG_LEDS_CLASS)
 #include <linux/leds.h>
@@ -156,6 +158,12 @@ struct ftec_tuning_classdev {
 	struct device *dev;
 	// the data from the last update we got from the device, shifted by 1
 	u8 ftec_tuning_data[FTEC_TUNING_REPORT_SIZE];
+	// outgoing tuning state, kept separate so reads stay device-reported
+	u8 ftec_tuning_write_data[FTEC_TUNING_REPORT_SIZE];
+	// bytes in ftec_tuning_write_data not yet confirmed by the device
+	DECLARE_BITMAP(ftec_tuning_pending, FTEC_TUNING_REPORT_SIZE);
+	spinlock_t buffer_lock; /* protects tuning data and pending bits */
+	struct mutex store_lock; /* serializes tuning-menu stores */
 	u8 advanced_mode;
 };
 
@@ -279,6 +287,7 @@ int ftec_tuning_init(struct hid_device *);
 int ftec_tuning_request_data(struct hid_device *);
 int ftec_tuning_request_info(struct hid_device *);
 int ftec_tuning_request(struct hid_device *);
+void ftec_tuning_handle_report(struct ftec_drv_data *, const u8 *);
 ssize_t _ftec_tuning_show(struct device *, enum ftec_tuning_attrs_enum, char *);
 ssize_t _ftec_tuning_store(struct device *, enum ftec_tuning_attrs_enum,
 			   const char *, size_t);

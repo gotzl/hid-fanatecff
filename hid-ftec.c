@@ -1033,6 +1033,8 @@ static int ftec_probe(struct hid_device *hdev, const struct hid_device_id *id)
 	}
 	memset(&drv_data->client, 0, sizeof(drv_data->client));
 	spin_lock_init(&drv_data->ff_lock);
+	spin_lock_init(&drv_data->tuning.buffer_lock);
+	mutex_init(&drv_data->tuning.store_lock);
 	INIT_WORK(&drv_data->ff_work, ftec_ff_work);
 	drv_data->ff_wq = alloc_ordered_workqueue("ftec_ff", 0);
 	if (!drv_data->ff_wq)

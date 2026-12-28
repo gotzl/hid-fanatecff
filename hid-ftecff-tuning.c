@@ -96,6 +96,48 @@ static const struct ftec_tuning_attr_t ftec_tuning_attrs[] = {
 #undef FTEC_TUNING_ATTR
 };
 
+static int ftec_tuning_output_report(struct hid_device *hid, u8 *buf,
+				     size_t len)
+{
+	int ret;
+
+	ret = hid_hw_output_report(hid, buf, len);
+	if (ret < 0)
+		return ret;
+	return ret == len ? 0 : -EIO;
+}
+
+static void ftec_tuning_clear_pending(struct ftec_tuning_classdev *tuning)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&tuning->buffer_lock, flags);
+	bitmap_zero(tuning->ftec_tuning_pending, FTEC_TUNING_REPORT_SIZE);
+	spin_unlock_irqrestore(&tuning->buffer_lock, flags);
+}
+
+static int ftec_tuning_command(struct hid_device *hid, const u8 *cmd,
+			       size_t cmd_len, bool clear_pending)
+{
+	struct ftec_drv_data *drv_data = hid_get_drvdata(hid);
+	struct ftec_tuning_classdev *tuning = &drv_data->tuning;
+	u8 *buf;
+	int ret;
+
+	buf = kzalloc(FTEC_TUNING_REPORT_SIZE, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+
+	memcpy(buf, cmd, cmd_len);
+	mutex_lock(&tuning->store_lock);
+	ret = ftec_tuning_output_report(hid, buf, FTEC_TUNING_REPORT_SIZE);
+	if (!ret && clear_pending)
+		ftec_tuning_clear_pending(tuning);
+	mutex_unlock(&tuning->store_lock);
+	kfree(buf);
+	return ret;
+}
+
 static int ftec_tuning_send(struct hid_device *hid, u8 subcmd, u8 val)
 {
 	u8 *buf = kzalloc(8, GFP_KERNEL);
@@ -109,7 +151,7 @@ static int ftec_tuning_send(struct hid_device *hid, u8 subcmd, u8 val)
 	buf[2] = subcmd;
 	buf[3] = val;
 
-	ret = hid_hw_output_report(hid, buf, 8);
+	ret = ftec_tuning_output_report(hid, buf, 8);
 	kfree(buf);
 	return ret;
 }
@@ -126,19 +168,9 @@ int ftec_tuning_request_info(struct hid_device *hid)
 
 int ftec_tuning_request(struct hid_device *hid)
 {
-	u8 *buf = kzalloc(FTEC_TUNING_REPORT_SIZE, GFP_KERNEL);
-	int ret;
+	static const u8 cmd[] = { 0xff, 0x03, 0x02 };
 
-	if (!buf)
-		return -ENOMEM;
-
-	buf[0] = 0xff;
-	buf[1] = 0x03;
-	buf[2] = 0x02;
-
-	ret = hid_hw_output_report(hid, buf, FTEC_TUNING_REPORT_SIZE);
-	kfree(buf);
-	return ret;
+	return ftec_tuning_command(hid, cmd, sizeof(cmd), false);
 }
 
 int ftec_tuning_init(struct hid_device *hid)
@@ -151,30 +183,101 @@ int ftec_tuning_init(struct hid_device *hid)
 	return ftec_tuning_request_info(hid);
 }
 
+static u8 ftec_tuning_get_byte(struct ftec_tuning_classdev *tuning, int idx)
+{
+	unsigned long flags;
+	u8 val;
+
+	spin_lock_irqsave(&tuning->buffer_lock, flags);
+	val = tuning->ftec_tuning_data[idx];
+	spin_unlock_irqrestore(&tuning->buffer_lock, flags);
+	return val;
+}
+
+static void ftec_tuning_sync_write_data(struct ftec_tuning_classdev *tuning)
+{
+	u8 *buf = tuning->ftec_tuning_write_data;
+	int i;
+
+	for (i = 1; i < FTEC_TUNING_REPORT_SIZE; i++) {
+		if (!test_bit(i, tuning->ftec_tuning_pending))
+			buf[i] = tuning->ftec_tuning_data[i];
+	}
+}
+
 static int ftec_tuning_write(struct hid_device *hid, int addr, int val)
 {
 	struct ftec_drv_data *drv_data = hid_get_drvdata(hid);
-	drv_data->tuning.ftec_tuning_data[0] = 0xff;
-	drv_data->tuning.ftec_tuning_data[1] = 0x03;
-	drv_data->tuning.ftec_tuning_data[2] = 0x00;
-	drv_data->tuning.ftec_tuning_data[addr + 1] = val;
-	return hid_hw_output_report(hid, &drv_data->tuning.ftec_tuning_data[0],
-				    FTEC_TUNING_REPORT_SIZE);
+	struct ftec_tuning_classdev *tuning = &drv_data->tuning;
+	u8 *buf = tuning->ftec_tuning_write_data;
+	unsigned long flags;
+	bool was_pending;
+	u8 old_val;
+	int ret;
+
+	mutex_lock(&tuning->store_lock);
+	spin_lock_irqsave(&tuning->buffer_lock, flags);
+	ftec_tuning_sync_write_data(tuning);
+	buf[0] = 0xff;
+	buf[1] = 0x03;
+	buf[2] = 0x00;
+	old_val = buf[addr + 1];
+	was_pending = test_bit(addr + 1, tuning->ftec_tuning_pending);
+	/* No report for a no-op write; do not mark it pending. */
+	if (!was_pending &&
+	    val == tuning->ftec_tuning_data[addr + 1]) {
+		spin_unlock_irqrestore(&tuning->buffer_lock, flags);
+		mutex_unlock(&tuning->store_lock);
+		return 0;
+	}
+	buf[addr + 1] = val;
+	set_bit(addr + 1, tuning->ftec_tuning_pending);
+	spin_unlock_irqrestore(&tuning->buffer_lock, flags);
+
+	ret = ftec_tuning_output_report(hid, buf, FTEC_TUNING_REPORT_SIZE);
+	if (ret) {
+		spin_lock_irqsave(&tuning->buffer_lock, flags);
+		if (test_bit(addr + 1, tuning->ftec_tuning_pending)) {
+			buf[addr + 1] = old_val;
+			if (!was_pending)
+				clear_bit(addr + 1,
+					  tuning->ftec_tuning_pending);
+		}
+		spin_unlock_irqrestore(&tuning->buffer_lock, flags);
+	}
+	mutex_unlock(&tuning->store_lock);
+	return ret;
 }
 
 static int ftec_tuning_select(struct hid_device *hid, int slot)
 {
-	u8 *buf = kcalloc(FTEC_TUNING_REPORT_SIZE, sizeof(u8), GFP_KERNEL);
-	int ret;
+	const u8 cmd[] = { 0xff, 0x03, 0x01, (u8)slot };
 
-	buf[0] = 0xff;
-	buf[1] = 0x03;
-	buf[2] = 0x01;
-	buf[3] = slot & 0xff;
+	return ftec_tuning_command(hid, cmd, sizeof(cmd), true);
+}
 
-	ret = hid_hw_output_report(hid, buf, FTEC_TUNING_REPORT_SIZE);
-	kfree(buf);
-	return ret;
+void ftec_tuning_handle_report(struct ftec_drv_data *drv_data, const u8 *data)
+{
+	struct ftec_tuning_classdev *tuning = &drv_data->tuning;
+	unsigned long flags;
+	int i;
+
+	spin_lock_irqsave(&tuning->buffer_lock, flags);
+	// shift by 1 to match the offsets used by the tuning attributes
+	memcpy(&tuning->ftec_tuning_data[0] + 1, data,
+	       sizeof(tuning->ftec_tuning_data) - 1);
+	tuning->advanced_mode = !(tuning->ftec_tuning_data[3] & 0x80);
+	tuning->ftec_tuning_data[3] &= 0xf;
+	for (i = 1; i < FTEC_TUNING_REPORT_SIZE; i++) {
+		if (!test_bit(i, tuning->ftec_tuning_pending))
+			continue;
+		if (tuning->ftec_tuning_write_data[i] ==
+		    tuning->ftec_tuning_data[i])
+			clear_bit(i, tuning->ftec_tuning_pending);
+	}
+	spin_unlock_irqrestore(&tuning->buffer_lock, flags);
+	if (!(IS_ERR_OR_NULL(tuning->dev)))
+		kobject_uevent(&tuning->dev->kobj, KOBJ_CHANGE);
 }
 
 static enum ftec_tuning_attrs_enum
@@ -196,9 +299,12 @@ ssize_t _ftec_tuning_show(struct device *dev, enum ftec_tuning_attrs_enum id,
 	struct hid_device *hid = to_hid_device(dev->parent);
 	struct ftec_drv_data *drv_data = hid_get_drvdata(hid);
 	const struct ftec_tuning_attr_t *tuning_attr = &ftec_tuning_attrs[id];
-	const int val = tuning_attr->conv_to(
-		drv_data,
-		drv_data->tuning.ftec_tuning_data[tuning_attr->addr + 1]);
+	u8 raw_val;
+	int val;
+
+	raw_val = ftec_tuning_get_byte(&drv_data->tuning,
+				       tuning_attr->addr + 1);
+	val = tuning_attr->conv_to(drv_data, raw_val);
 
 	if (id == SLOT && val == 0) {
 		return scnprintf(buf, PAGE_SIZE, "auto\n");
@@ -227,8 +333,8 @@ ssize_t _ftec_tuning_store(struct device *dev, enum ftec_tuning_attrs_enum id,
 	int val, _max = tuning_attr->max;
 
 	/* guard from writing w/o having read values */
-	if (drv_data->tuning.ftec_tuning_data[ftec_tuning_attrs[SLOT].addr + 1] ==
-	    0x0) {
+	if (ftec_tuning_get_byte(&drv_data->tuning,
+				 ftec_tuning_attrs[SLOT].addr + 1) == 0) {
 		hid_err(hid,
 			"Cannot write to tuning-menu, not yet read data from device.\n");
 		return -EINVAL;
@@ -293,21 +399,12 @@ static ssize_t ftec_tuning_center_calibration(struct device *dev,
 				 size_t count)
 {
 	struct hid_device *hid = to_hid_device(dev->parent);
-	u8 *buffer = kcalloc(FTEC_TUNING_REPORT_SIZE, sizeof(u8), GFP_KERNEL);
+	static const u8 cmd[] = { 0x01, 0xf9, 0x05 };
 	int ret;
 
-	if (!buffer)
-		return -ENOMEM;
-
 	// center calibration
-	buffer[0] = 0x01;
-	buffer[1] = 0xf9;
-	buffer[2] = 0x05;
-
-	ret = hid_hw_output_report(hid, buffer, FTEC_TUNING_REPORT_SIZE);
-	kfree(buffer);
-
-	return count;
+	ret = ftec_tuning_command(hid, cmd, sizeof(cmd), false);
+	return ret ? ret : count;
 }
 
 static DEVICE_ATTR(CENTER, S_IWUSR | S_IWGRP, NULL, ftec_tuning_center_calibration);
@@ -317,21 +414,12 @@ static ssize_t ftec_tuning_reset(struct device *dev,
 				 size_t count)
 {
 	struct hid_device *hid = to_hid_device(dev->parent);
-	u8 *buffer = kcalloc(FTEC_TUNING_REPORT_SIZE, sizeof(u8), GFP_KERNEL);
+	static const u8 cmd[] = { 0xff, 0x03, 0x04 };
 	int ret;
 
-	if (!buffer)
-		return -ENOMEM;
-
 	// request current values
-	buffer[0] = 0xff;
-	buffer[1] = 0x03;
-	buffer[2] = 0x04;
-
-	ret = hid_hw_output_report(hid, buffer, FTEC_TUNING_REPORT_SIZE);
-	kfree(buffer);
-
-	return count;
+	ret = ftec_tuning_command(hid, cmd, sizeof(cmd), true);
+	return ret ? ret : count;
 }
 
 static DEVICE_ATTR(RESET, S_IWUSR | S_IWGRP, NULL, ftec_tuning_reset);
@@ -348,12 +436,17 @@ static ssize_t ftec_tuning_advanced_mode_show(struct device *dev,
 {
 	struct hid_device *hid = to_hid_device(dev->parent);
 	struct ftec_drv_data *drv_data = hid_get_drvdata(hid);
+	unsigned long flags;
+	u8 advanced_mode;
+
 	if (!drv_data) {
 		hid_err(hid, "Private driver data not found!\n");
 		return 0;
 	}
-	return scnprintf(buf, PAGE_SIZE, "%u\n",
-			 drv_data->tuning.advanced_mode);
+	spin_lock_irqsave(&drv_data->tuning.buffer_lock, flags);
+	advanced_mode = drv_data->tuning.advanced_mode;
+	spin_unlock_irqrestore(&drv_data->tuning.buffer_lock, flags);
+	return scnprintf(buf, PAGE_SIZE, "%u\n", advanced_mode);
 }
 
 static ssize_t ftec_tuning_advanced_mode_store(struct device *dev,
@@ -362,26 +455,27 @@ static ssize_t ftec_tuning_advanced_mode_store(struct device *dev,
 {
 	struct hid_device *hid = to_hid_device(dev->parent);
 	struct ftec_drv_data *drv_data = hid_get_drvdata(hid);
+	static const u8 cmd[] = { 0xff, 0x03, 0x06 };
 	u8 advanced_mode;
+	unsigned long flags;
+	int ret;
+
 	if (!drv_data) {
 		hid_err(hid, "Private driver data not found!\n");
 		return 0;
 	}
-	if (kstrtou8(buf, 0, &advanced_mode) == 0) {
-		if (advanced_mode != drv_data->tuning.advanced_mode) {
-			u8 *buffer = kcalloc(FTEC_TUNING_REPORT_SIZE,
-					     sizeof(u8), GFP_KERNEL);
-			if (!buffer)
-				return -ENOMEM;
-			buffer[0] = 0xff;
-			buffer[1] = 0x03;
-			buffer[2] = 0x06;
-			(void)hid_hw_output_report(hid, buffer,
-						   FTEC_TUNING_REPORT_SIZE);
-			kfree(buffer);
-		}
+	if (kstrtou8(buf, 0, &advanced_mode) != 0)
+		return count;
+
+	spin_lock_irqsave(&drv_data->tuning.buffer_lock, flags);
+	if (advanced_mode == drv_data->tuning.advanced_mode) {
+		spin_unlock_irqrestore(&drv_data->tuning.buffer_lock, flags);
+		return count;
 	}
-	return count;
+	spin_unlock_irqrestore(&drv_data->tuning.buffer_lock, flags);
+
+	ret = ftec_tuning_command(hid, cmd, sizeof(cmd), true);
+	return ret ? ret : count;
 }
 static DEVICE_ATTR(advanced_mode,
 		   S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH,
