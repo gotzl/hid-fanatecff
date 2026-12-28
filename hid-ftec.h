@@ -167,6 +167,13 @@ struct ftec_drv_data_client {
 	struct ff_effect effects[40];
 };
 
+struct ftec_fw_version {
+	u8 major;
+	u8 minor;
+	u8 patch;
+	u8 build;
+};
+
 struct ftec_drv_data {
 	unsigned long quirks;
 	spinlock_t report_lock; /* Protect output HID report */
@@ -199,8 +206,8 @@ struct ftec_drv_data {
 #endif
 	u8 rim_id;
 	u8 wheel_type;
-	u16 fw_version;
-	u8 fw_version_rim;
+	struct ftec_fw_version fw_version;
+	struct ftec_fw_version fw_version_rim;
 	struct work_struct wheel_work;
 	struct work_struct event_driven_init_work;
 	struct ftec_tuning_classdev tuning;
