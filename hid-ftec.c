@@ -644,14 +644,16 @@ handle_pid_set_periodic(struct ftec_drv_data *drv_data, struct hid_device *hdev,
 	// initialize a Sine without period and then send the force in the DC offset
 	// -> route to constant. Don't use the magnitude to decide on this: the type can't
 	// change while the effect is playing, and a Sine may well start out silent.
-	if (period == 0 && effect->type != FF_CONSTANT &&
-	    !(effect->type == FF_PERIODIC && effect->u.periodic.period != 0)) {
+	if (period == 0 && effect->type == 0) {
 		memset(&effect->u, 0, sizeof(effect->u));
 		effect->type = FF_CONSTANT;
 	}
 
 	// constant and periodic share a union, only write the one matching the type
 	if (effect->type == FF_CONSTANT) {
+		if (period != 0)
+			hid_err_once(hdev, "Effect %u: got period %u after routing to constant\n",
+				     params->id, period);
 		effect->u.constant.level = params->offset;
 	} else {
 		// no period means no oscillation, keep the last valid one
