@@ -638,32 +638,11 @@ handle_pid_set_periodic(struct ftec_drv_data *drv_data, struct hid_device *hdev,
 	DEBUG("set_periodic: %x %x %x %x %x %x", effect->id, params->id,
 	      params->period, params->magnitude, params->offset, params->phase);
 
-	const u16 period = params->period == 0xffff ? 0 : params->period;
-
-	// NOTE: some games abuse periodic to send constant force. gMotor/ISI sims (GTR2)
-	// initialize a Sine without period and then send the force in the DC offset
-	// -> route to constant. Don't use the magnitude to decide on this: the type can't
-	// change while the effect is playing, and a Sine may well start out silent.
-	if (period == 0 && effect->type == 0) {
-		memset(&effect->u, 0, sizeof(effect->u));
-		effect->type = FF_CONSTANT;
-	}
-
-	// constant and periodic share a union, only write the one matching the type
-	if (effect->type == FF_CONSTANT) {
-		if (period != 0)
-			hid_err_once(hdev, "Effect %u: got period %u after routing to constant\n",
-				     params->id, period);
-		effect->u.constant.level = params->offset;
-	} else {
-		// no period means no oscillation, keep the last valid one
-		if (period != 0)
-			effect->u.periodic.period = period;
-		effect->u.periodic.magnitude = period != 0 ? params->magnitude :
-							     0;
-		effect->u.periodic.offset = params->offset;
-		effect->u.periodic.phase = 0x10000ULL * params->phase / 360;
-	}
+	effect->u.periodic.period = params->period == 0xffff ? 0 :
+							       params->period;
+	effect->u.periodic.magnitude = params->magnitude;
+	effect->u.periodic.offset = params->offset;
+	effect->u.periodic.phase = 0x10000ULL * params->phase / 360;
 	upload_effect_if_valid(hdev, inputdev, ff, effect);
 	return count;
 }
