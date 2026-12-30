@@ -22,7 +22,7 @@ For full features - FFB, Fanatec SDK (optional with FullForce and improved LEDs 
    See [Implementation](#implementation).
 3. Optional: Per game prefix, install FullForce / SDK-LED shim:
    `./setup_ftec_fwfilter.sh --proton <APPID>`   
-   See [Implementation](#implementation) and [fwfilterusb-wine](https://github.com/gotzl/fwfilterusb-wine).
+   See [fwfilterusb-wine](https://github.com/gotzl/fwfilterusb-wine) and [Implementation](#implementation).
 
 ## Known devices
 
@@ -103,6 +103,7 @@ Games that are expected to work (tested by me and others more or less regularly)
 | ACC  | proton       |  yes(*)      |  yes       |     yes           |       |
 | ACE  | proton       |  no, crash on startup | yes | yes | |
 | AC Rally  | proton       |  no, crash on startup | yes | yes | |
+| Automobilista (AMS) | proton | ? | yes | no | Some cars (e.g. MINI Safety Car) may need negative RealFeel `Kf`; see [Troubleshooting](#troubleshooting) |
 | Automobilista 2 | proton | no, crash on startup | yes | yes | |
 | BeamNG.drive    | native | yes | - | - | |
 | BeamNG.drive    | proton | yes | yes | no |  |
@@ -275,6 +276,15 @@ Note: You'll have to re-map all your Buttons afterwards!
 ### ACE: wrong controller mapping (ie pedals show up as wheel input and vice-versa)
 Try to delete `My Documents/ACE/input_devices.inputdeviceconfiguration`   
 Note: You'll have to re-map all your Buttons afterwards!
+
+### Automobilista (AMS): standstill force opposite to road/kerb effects with RealFeel
+With the RealFeel plugin, the standstill/parking force can point in the opposite direction to AMS's road/kerb/grass effects. This only affects some cars, such as the MINI Safety Car. RealFeel adds its parking term (`Kf * parkingFactor`) after scaling the steering force by `MaxForceAtSteeringRack`. Since `MaxForceAtSteeringRack` is negative for some cars while `Kf` is positive, the parking term gets the opposite sign.
+
+To flip the parking term, edit `RealFeelPlugin.ini` in the Automobilista installation directory and make `Kf` negative in the car's section. For the MINI Safety Car (`[Mini]`):
+```ini
+[Mini]
+Kf=-6000.000000
+```
 
 ## Contact
 
