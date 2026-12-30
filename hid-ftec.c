@@ -640,16 +640,9 @@ handle_pid_set_periodic(struct ftec_drv_data *drv_data, struct hid_device *hdev,
 
 	effect->u.periodic.period = params->period == 0xffff ? 0 :
 							       params->period;
-	// NOTE: some games abuse periodic to send constant force. gMotor/ISI sims (GTR2)
-	// use a zero-magnitude Sine with the force in the DC offset -> route to constant.
-	if (effect->u.periodic.period != 0 && params->magnitude != 0) {
-		effect->u.periodic.magnitude = params->magnitude;
-		effect->u.periodic.offset = params->offset;
-		effect->u.periodic.phase = 0x10000ULL * params->phase / 360;
-	} else {
-		effect->type = FF_CONSTANT;
-		effect->u.constant.level = params->offset;
-	}
+	effect->u.periodic.magnitude = params->magnitude;
+	effect->u.periodic.offset = params->offset;
+	effect->u.periodic.phase = 0x10000ULL * params->phase / 360;
 	upload_effect_if_valid(hdev, inputdev, ff, effect);
 	return count;
 }
@@ -693,6 +686,9 @@ static int handle_pid_set_effect(struct ftec_drv_data *drv_data,
 	} else if (effect->type == FF_PERIODIC) {
 		effect->u.periodic.magnitude =
 			(effect->u.periodic.magnitude * params->gain_percent) /
+			100;
+		effect->u.periodic.offset =
+			(effect->u.periodic.offset * params->gain_percent) /
 			100;
 	}
 

@@ -610,7 +610,7 @@ ftecff_update_state(struct ftecff_effect_state *state, const unsigned long now)
 		}
 		state->direction_gain =
 			fixp_sin16(effect->direction * 360 / 0x10000);
-		if (effect->type == FF_PERIODIC) {
+		if (effect->type == FF_PERIODIC && effect->u.periodic.period) {
 			state->phase_adj = effect->u.periodic.phase * 360 /
 					   effect->u.periodic.period;
 		}
@@ -652,7 +652,7 @@ ftecff_update_state(struct ftecff_effect_state *state, const unsigned long now)
 
 	if (test_bit(FF_EFFECT_PLAYING, &state->flags)) {
 		state->time_playing = time_diff(now, state->play_at);
-		if (effect->type == FF_PERIODIC) {
+		if (effect->type == FF_PERIODIC && effect->u.periodic.period) {
 			phase_time = time_diff(now, state->updated_at);
 			state->phase =
 				(phase_time % effect->u.periodic.period) * 360 /
@@ -832,6 +832,11 @@ ftecff_calculate_periodic(struct ftecff_effect_state *state)
 				    d * t / state->envelope->fade_length;
 		}
 	}
+
+	// no period, no oscillation: some games use this to send constant force
+	//  in the offset
+	if (periodic->period == 0)
+		magnitude = 0;
 
 	switch (periodic->waveform) {
 	case FF_SINE:
@@ -1078,10 +1083,6 @@ static int ftecff_upload_effect(struct input_dev *dev, struct ff_effect *effect,
 			      condition->left_saturation,
 			      condition->right_saturation);
 		}
-	}
-
-	if (effect->type == FF_PERIODIC && effect->u.periodic.period == 0) {
-		return -EINVAL;
 	}
 
 	if (test_bit(FF_EFFECT_STARTED, &state->flags) &&
