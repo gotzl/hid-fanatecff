@@ -669,14 +669,21 @@ static int handle_pid_set_effect(struct ftec_drv_data *drv_data,
 	      params->direction[1]);
 
 	// NOTE: ignore type provided by set-effect if effect type
-	//  already set by set_constant or set_periodic
+	//  already set by set_constant
 	if (effect->type == 0) {
 		size_t type_idx = params->type_idx - 1;
-		if (ff_effects[type_idx] == FF_SINE) {
+		switch(ff_effects[type_idx]) {
+		case FF_SQUARE:
+		case FF_SINE:
+		case FF_TRIANGLE:
+		case FF_SAW_UP:
+		case FF_SAW_DOWN:
 			effect->type = FF_PERIODIC;
 			effect->u.periodic.waveform = ff_effects[type_idx];
-		} else {
+			break;
+		default:
 			effect->type = ff_effects[type_idx];
+			break;
 		}
 	}
 
