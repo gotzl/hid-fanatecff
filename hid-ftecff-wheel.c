@@ -8,6 +8,9 @@
 #define FTEC_WHEEL_SINGLE_MC 0x1
 #define FTEC_WHEEL_FLAG_MC 0x2
 
+/* Collect LED changes for this long and send them with a single report */
+#define FTEC_WHEEL_LED_DELAY_MS 10
+
 #if IS_REACHABLE(CONFIG_LEDS_CLASS)
 static void ftec_set_leds(struct hid_device *hid, u16 leds);
 #endif
@@ -195,22 +198,45 @@ int _ftec_led_update_state(struct led_classdev *led_cdev,
 	return led_state;
 }
 
+static void ftec_wheel_led_work(struct work_struct *work)
+{
+	struct ftec_drv_data *drv_data =
+		container_of(to_delayed_work(work), struct ftec_drv_data,
+			     wheel.led_work);
+
+	ftec_set_leds(drv_data->hid, READ_ONCE(drv_data->wheel.led_state));
+}
+
+void ftec_wheel_init_led_work(struct ftec_wheel_classdev *ftec_wheel_cdev)
+{
+	spin_lock_init(&ftec_wheel_cdev->led_lock);
+	INIT_DELAYED_WORK(&ftec_wheel_cdev->led_work, ftec_wheel_led_work);
+}
+
 static void ftec_wheel_led_set_brightness(struct led_classdev *led_cdev,
 					  enum led_brightness value)
 {
 	struct device *dev = led_cdev->dev->parent->parent;
 	struct hid_device *hid = to_hid_device(dev);
 	struct ftec_drv_data *drv_data = hid_get_drvdata(hid);
+	unsigned long flags;
+	u16 led_state;
 
 	if (!drv_data) {
 		hid_err(hid, "Device data not found.");
 		return;
 	}
 
-	drv_data->wheel.led_state = _ftec_led_update_state(
+	spin_lock_irqsave(&drv_data->wheel.led_lock, flags);
+	led_state = _ftec_led_update_state(
 		led_cdev, value, drv_data->wheel.led,
 		drv_data->wheel.wheel->n_leds, drv_data->wheel.led_state);
-	ftec_set_leds(hid, drv_data->wheel.led_state);
+	WRITE_ONCE(drv_data->wheel.led_state, led_state);
+	spin_unlock_irqrestore(&drv_data->wheel.led_lock, flags);
+
+	/* No-op while already pending, so a busy writer can't postpone it */
+	schedule_delayed_work(&drv_data->wheel.led_work,
+			      msecs_to_jiffies(FTEC_WHEEL_LED_DELAY_MS));
 }
 
 static enum led_brightness
@@ -286,6 +312,9 @@ static void ftec_wheel_deinit_leds(struct ftec_wheel_classdev *ftec_wheel_cdev)
 			led_classdev_unregister(ftec_wheel_cdev->led[i]);
 		ftec_wheel_cdev->led[i] = NULL;
 	}
+
+	/* Unregistering turns the LEDs off, send that before we go */
+	flush_delayed_work(&ftec_wheel_cdev->led_work);
 #endif
 }
 

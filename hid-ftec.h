@@ -143,6 +143,8 @@ struct ftec_wheel_classdev {
 	struct device *dev;
 	const struct ftec_wheel *wheel;
 #if IS_REACHABLE(CONFIG_LEDS_CLASS)
+	spinlock_t led_lock; /* protects updates of led_state */
+	struct delayed_work led_work;
 	u16 led_state;
 	struct led_classdev *led[MAX_LEDS];
 #endif
@@ -286,6 +288,7 @@ int ftec_wheel_classdev_register(struct device *, struct ftec_wheel_classdev *,
 				 u8);
 void ftec_wheel_classdev_unregister(struct ftec_wheel_classdev *);
 #if IS_REACHABLE(CONFIG_LEDS_CLASS)
+void ftec_wheel_init_led_work(struct ftec_wheel_classdev *);
 int _ftec_led_update_state(struct led_classdev *, enum led_brightness,
 			   struct led_classdev *[], int, u16);
 #endif
