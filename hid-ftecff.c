@@ -1433,6 +1433,9 @@ int ftecff_init(struct hid_device *hdev)
 #endif
 	hid_info(hdev, "Hires timer: period = %d ms", timer_msecs);
 
+#if IS_REACHABLE(CONFIG_LEDS_CLASS)
+	ftec_wheel_init_led_work(&drv_data->wheel);
+#endif
 	INIT_WORK(&drv_data->wheel_work, ftec_register_wheel_handler);
 	INIT_WORK(&drv_data->event_driven_init_work,
 		  ftec_event_driven_init_work);
